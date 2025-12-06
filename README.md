@@ -238,3 +238,73 @@ Esta nomenclatura ayuda a:
 - mantener orden en modelos que tienen múltiples transformaciones,
 - facilitar la revisión de código en equipo.
 
+### Notas de implementación y resolución de problemas
+
+Esta sección documenta las implementaciones realizadas en los modelos de dbt y los problemas enfrentados durante el desarrollo, junto con su solución. El objetivo es garantizar la trazabilidad técnica del proyecto.
+
+## Implementación de modelos dbt
+
+1. Silver: stg_transactions
+
+Se completó el modelo para:
+
+* Leer el archivo parquet limpio generado en la capa Bronze.
+* Castear los tipos según schema.yml.
+* Normalizar la columna status.
+* Garantizar compatibilidad con todos los tests.
+
+2. Gold: fct_customer_transactions
+
+Se implementó el modelo de agregaciones:
+* Conteo de transacciones por cliente.
+* Total de montos para transacciones con status = 'completed'.
+* Total de montos considerando todas las transacciones.
+
+## Problemas encontrados y cómo se resolvieron
+1. dbt no encontraba el parquet. El error era el siguiente:
+IO Error: No files found that match the pattern ".../transactions_<ds>_clean.parquet"
+
+Causa:
+Las variables de entorno no coincidían con la fecha del archivo generado.
+
+Solución:
+
+export CLEAN_DIR=$(pwd)/data/clean
+export DS_NODASH=20251201
+export DUCKDB_PATH=$(pwd)/warehouse/medallion.duckdb
+export DBT_PROFILES_DIR=$(pwd)/profiles
+
+2. El Python de venv no era el mismo que ejecutaba las librerías
+
+El comando python usaba Python 3.10, mientras que pip instalaba todo en Python 3.12, generando: ModuleNotFoundError: No module named 'pandas'
+
+Solución:
+Usar explícitamente el Python correcto: /Users/clarakearney/venv/bin/python3.12 y verificar rutas
+
+3. La función clean_daily_transactions esperaba rutas tipo Path
+Error inicial: TypeError: unsupported operand type(s) for /: 'str' and 'str'
+
+Causa:
+La función usa raw_dir / archivo y eso solo funciona si raw_dir es Path. La solución:
+/Users/clarakearney/venv/bin/python3.12 -c "
+from include.transformations import clean_daily_transactions;
+from datetime import datetime;
+from pathlib import Path;
+clean_daily_transactions(datetime(2025, 12, 1), Path('data/raw'), Path('data/clean'))
+"
+
+4. Tests fallaban por tipos incorrectos en Silver
+
+Causas:
+* amount como string
+* status sin normalizar
+* Tipos incorrectos al leer el parquet
+
+Solución: Completar el modelo Silver con casteos y normalización (ver sección Silver).
+
+Resultado final
+* La capa Bronze genera correctamente transactions_<ds>_clean.parquet.
+* Los modelos dbt Silver y Gold funcionan OK.
+* dbt run crea los modelos sin errores.
+* dbt test pasa 16 tests exitosamente.
+* Los resultados se validaron manualmente en DuckDB.

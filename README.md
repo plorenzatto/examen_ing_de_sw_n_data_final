@@ -208,7 +208,7 @@ Necesarios para completar el workflow:
 Nice to hace:
 - [ ] Manejar el caso que no haya archivos para el dia indicado.
 
-## Entorno local (setup Clari)
+## Entorno local (setup)
 
 Para correr este proyecto en local:
 
@@ -216,3 +216,25 @@ Para correr este proyecto en local:
 
    ```bash
    source ~/venv/bin/activate
+
+## Convenciones de nombrado en modelos dbt (utilizadas en este proyecto)
+
+Para mantener consistencia y claridad en los modelos dbt, seguimos convenciones de la industria para nombrar los CTEs (Common Table Expressions) dentro de los modelos SQL. Estas convenciones no son obligatorias, pero mejoran la lectura y el mantenimiento del código, especialmente en proyectos de arquitectura Medallion.
+
+**Convenciones utilizadas:**
+
+- `tx` → tablas o CTEs relacionados con *transactions*
+- `cust` → tablas o CTEs relacionados con *customers*
+- `orders` → tablas o CTEs relacionados con *orders*
+- `payments` → tablas o CTEs relacionados con *payments*
+
+En este proyecto, por ejemplo:
+
+- En el modelo **`stg_transactions`** se utiliza `source` como CTE inicial porque representa los datos leídos directamente desde la capa *Bronze* (parquet limpio generado por Airflow).
+- En el modelo **`fct_customer_transactions`**, el CTE se llama `tx` porque contiene datos específicos de transacciones ya normalizadas desde la capa *Silver*.
+
+Esta nomenclatura ayuda a:
+- identificar rápidamente qué representa cada CTE,
+- mantener orden en modelos que tienen múltiples transformaciones,
+- facilitar la revisión de código en equipo.
+

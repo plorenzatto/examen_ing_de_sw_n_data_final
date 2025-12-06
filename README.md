@@ -207,3 +207,12 @@ Necesarios para completar el workflow:
 - [ ] Documentar mejoras posibles para el proceso considerado aspectos de escalabilidad y modelado de datos.
 Nice to hace:
 - [ ] Manejar el caso que no haya archivos para el dia indicado.
+
+## Entorno local (setup Clari)
+
+Para correr este proyecto en local:
+
+1. Activar el entorno virtual utilizado en la materia:
+
+   ```bash
+   source ~/venv/bin/activate

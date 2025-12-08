@@ -6,7 +6,7 @@ import json
 import os
 import subprocess
 import sys
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import pendulum
@@ -65,9 +65,51 @@ def _run_dbt_command(command: str, ds_nodash: str) -> subprocess.CompletedProces
     )
 
 
-# TODO: Definir las funciones necesarias para cada etapa del pipeline
-#  (bronze, silver, gold) usando las funciones de transformación y
-#  los comandos de dbt.
+def _parse_execution_date(execution_date: object) -> date:
+    """Coerce Airflow-rendered execution_date into a date object."""
+    if isinstance(execution_date, datetime):
+        return execution_date.date()
+    if isinstance(execution_date, date):
+        return execution_date
+    return datetime.fromisoformat(str(execution_date)).date()
+
+
+def bronze_stage(execution_date: object) -> Path:
+    """Bronze stage: clean the raw CSV for the given execution date."""
+    parsed_date = _parse_execution_date(execution_date)
+    return clean_daily_transactions(
+        execution_date=parsed_date,
+        raw_dir=RAW_DIR,
+        clean_dir=CLEAN_DIR,
+    )
+
+
+def silver_stage(ds_nodash: str):
+    """Silver stage: run dbt models."""
+    result = _run_dbt_command("run", ds_nodash)
+    if result.returncode != 0:
+        raise AirflowException(f"dbt run failed: {result.stderr}")
+
+
+def gold_stage(ds_nodash: str):
+    """Gold stage: run dbt tests and persist results."""
+    result = _run_dbt_command("test", ds_nodash)
+
+    output_path = QUALITY_DIR / f"dq_results_{ds_nodash}.json"
+    output_path.write_text(
+        json.dumps(
+            {
+                "ds_nodash": ds_nodash,
+                "status": "passed" if result.returncode == 0 else "failed",
+                "stdout": result.stdout,
+                "stderr": result.stderr,
+            },
+            indent=2,
+        )
+    )
+
+    if result.returncode != 0:
+        raise AirflowException(f"dbt test failed: {result.stderr}")
 
 
 def build_dag() -> DAG:
@@ -81,20 +123,35 @@ def build_dag() -> DAG:
         max_active_runs=1,
     ) as medallion_dag:
 
+        # -------------------------
+        # Bronze Task
+        # -------------------------
+        bronze_clean = PythonOperator(
+            task_id="bronze_clean",
+            python_callable=bronze_stage,
+            op_kwargs={"execution_date": "{{ ds }}"},
+        )
 
-        # TODO:
-        # * Agregar las tasks necesarias del pipeline para completar lo pedido por el enunciado.
-        # * Usar PythonOperator con el argumento op_kwargs para pasar ds_nodash a las funciones.
-        #   De modo que cada task pueda trabajar con la fecha de ejecución correspondiente.
-        # Recomendaciones:
-        #  * Pasar el argumento ds_nodash a las funciones definidas arriba.
-        #    ds_nodash contiene la fecha de ejecución en formato YYYYMMDD sin guiones.
-        #    Utilizarlo para que cada task procese los datos del dia correcto y los archivos
-        #    de salida tengan nombres únicos por fecha.
-        #  * Asegurarse de que los paths usados en las funciones sean relativos a BASE_DIR.
-        #  * Usar las funciones definidas arriba para cada etapa del pipeline.
+        # -------------------------
+        # Silver Task
+        # -------------------------
+        silver_dbt_run = PythonOperator(
+            task_id="silver_dbt_run",
+            python_callable=silver_stage,
+            op_kwargs={"ds_nodash": "{{ ds_nodash }}"},
+        )
 
+        # -------------------------
+        # Gold Task
+        # -------------------------
+        gold_dbt_tests = PythonOperator(
+            task_id="gold_dbt_tests",
+            python_callable=gold_stage,
+            op_kwargs={"ds_nodash": "{{ ds_nodash }}"},
+        )
 
+        # Orden del pipeline
+        bronze_clean >> silver_dbt_run >> gold_dbt_tests
 
     return medallion_dag
 

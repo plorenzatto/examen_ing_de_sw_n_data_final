@@ -87,6 +87,38 @@ El DAG ejecutará:
 
 Si un test falla, el archivo igual se genera y el task termina en error para facilitar el monitoreo.
 
+### Decisiones de diseño para manejo de insumos faltantes
+
+Para cumplir con el requerimiento de que ningún día se procese si faltan archivos previos, el DAG define parámetros globales de reintentos y los reutiliza en cada tarea que depende de archivos físicos:
+
+```python
+default_args = {
+    "owner": "airflow",
+    "depends_on_past": True,
+    "email_on_failure": False,
+    "email_on_retry": False,
+    "retries": 48,  # intenta durante 24 horas
+    "retry_delay": timedelta(minutes=30),
+}
+```
+
+La tarea Bronze queda configurada así:
+
+```python
+bronze_clean = PythonOperator(
+    task_id="bronze_clean",
+    python_callable=clean_bronze_layer,
+    op_kwargs={"execution_date": "{{ ds }}"},
+    retries=48,
+    retry_delay=timedelta(minutes=30),
+)
+```
+
+**Comportamiento resultante**
+- Si el archivo del día no existe, la task falla, reintenta cada 30 minutos y bloquea Silver/Gold hasta que llegue el insumo correcto.
+- Cuando el archivo aparece, Bronze pasa a `success` automáticamente y el resto del pipeline continúa.
+- Se evita procesar días futuros o inventar datos, cumpliendo con la consigna de reintentar hasta contar con la data real.
+
 ## Ejecutar dbt manualmente
 
 ```bash

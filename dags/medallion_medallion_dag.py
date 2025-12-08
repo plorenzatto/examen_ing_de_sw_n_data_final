@@ -6,7 +6,7 @@ import json
 import os
 import subprocess
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pendulum
@@ -31,6 +31,15 @@ QUALITY_DIR = BASE_DIR / "data/quality"
 DBT_DIR = BASE_DIR / "dbt"
 PROFILES_DIR = BASE_DIR / "profiles"
 WAREHOUSE_PATH = BASE_DIR / "warehouse/medallion.duckdb"
+
+default_args = {
+    "owner": "airflow",
+    "depends_on_past": True,
+    "email_on_failure": False,
+    "email_on_retry": False,
+    "retries": 48,  # reintenta durante 48 ciclos (24 horas)
+    "retry_delay": timedelta(minutes=30),  # cada 30 min
+}
 
 
 def _build_env(ds_nodash: str) -> dict[str, str]:
@@ -74,7 +83,7 @@ def _parse_execution_date(execution_date: object) -> date:
     return datetime.fromisoformat(str(execution_date)).date()
 
 
-def bronze_stage(execution_date: object) -> Path:
+def clean_bronze_layer(execution_date: object) -> Path:
     """Bronze stage: clean the raw CSV for the given execution date."""
     parsed_date = _parse_execution_date(execution_date)
     return clean_daily_transactions(
@@ -117,6 +126,7 @@ def build_dag() -> DAG:
     with DAG(
         description="Bronze/Silver/Gold medallion demo with pandas, dbt, and DuckDB",
         dag_id="medallion_pipeline",
+        default_args=default_args,
         schedule="0 6 * * *",
         start_date=pendulum.datetime(2025, 12, 1, tz="UTC"),
         catchup=True,
@@ -128,8 +138,10 @@ def build_dag() -> DAG:
         # -------------------------
         bronze_clean = PythonOperator(
             task_id="bronze_clean",
-            python_callable=bronze_stage,
+            python_callable=clean_bronze_layer,
             op_kwargs={"execution_date": "{{ ds }}"},
+            retries=48,  # si falta el archivo → reintenta 24 horas
+            retry_delay=timedelta(minutes=30),
         )
 
         # -------------------------

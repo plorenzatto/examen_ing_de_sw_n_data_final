@@ -1,42 +1,34 @@
 # Medallion Architecture Demo (Airflow + dbt + DuckDB)
 
-Este proyecto crea un pipeline de 3 pasos que replica la arquitectura medallion:
+Pipeline educativo que implementa la arquitectura medallion:
 
-1. **Bronze**: Airflow lee un CSV crudo según la fecha de ejecución y aplica una limpieza básica con Pandas guardando un archivo parquet limpio.
-2. **Silver**: Un `dbt run` carga el parquet en DuckDB y genera modelos intermedios.
-3. **Gold**: `dbt test` valida la tabla final y escribe un archivo con el resultado de los data quality checks.
+1. **Bronze**: Airflow limpia el CSV diario y escribe `transactions_<ds>_clean.parquet`.
+2. **Silver**: `dbt run` carga el parquet en DuckDB y expone `stg_transactions`.
+3. **Gold**: `dbt test` valida `fct_customer_transactions` y publica los resultados en JSON.
 
-## Estructura
+---
+
+## 1. Estructura del repositorio
 
 ```
-├── dags/
-│   └── medallion_medallion_dag.py
+├── dags/                    # DAG de Airflow
 ├── data/
-│   ├── raw/
-│   │   └── transactions_20251205.csv
-│   ├── clean/
-│   └── quality/
-├── dbt/
-│   ├── dbt_project.yml
-│   ├── models/
-│   │   ├── staging/
-│   │   └── marts/
-│   └── tests/
-├── include/
-│   └── transformations.py
-├── profiles/
-│   └── profiles.yml
-├── warehouse/
-│   └── medallion.duckdb (se genera en tiempo de ejecución)
+│   ├── raw/                 # CSV crudos (input del día)
+│   ├── clean/               # Parquets generados por Bronze
+│   └── quality/             # Resultados de data quality
+├── dbt/                     # Proyecto dbt (modelos, tests)
+├── include/                 # Utilidades Python (limpieza)
+├── profiles/                # profiles.yml usado por dbt
+├── warehouse/               # DuckDB utilizado como warehouse
 └── requirements.txt
 ```
 
-## Requisitos
+---
+
+## 2. Requisitos y setup rápido
 
 - Python 3.10+
-- DuckDB CLI opcional para inspeccionar la base.
-
-Instala dependencias:
+- DuckDB CLI para depurar
 
 ```bash
 python -m venv .venv
@@ -45,49 +37,44 @@ pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-## Configuración de variables de entorno
+Variables necesarias antes de ejecutar Airflow/dbt:
 
 ```bash
 export AIRFLOW_HOME=$(pwd)/airflow_home
-export DBT_PROFILES_DIR=$(pwd)/profiles
-export DUCKDB_PATH=$(pwd)/warehouse/medallion.duckdb
 export AIRFLOW__CORE__DAGS_FOLDER=$(pwd)/dags
 export AIRFLOW__CORE__LOAD_EXAMPLES=False
+export DBT_PROFILES_DIR=$(pwd)/profiles
+export DUCKDB_PATH=$(pwd)/warehouse/medallion.duckdb
+export CLEAN_DIR=$(pwd)/data/clean
+export DS_NODASH=20251201        # ajustar según el día a procesar
 ```
 
-## Inicializar Airflow
+---
 
-```bash
-airflow standalone
-```
+## 3. Orquestación con Airflow
 
-En el output de `airflow standalone` buscar la contraseña para loguearse. Ej:
-```
-standalone | Airflow is ready
-standalone | Login with username: admin  password: pPr9XXxFzgrgGd6U
-```
-
-
-## Ejecutar el DAG
-
-1. Coloca/actualiza el archivo `data/raw/transactions_YYYYMMDD.csv`.
-
-
-3. Desde la UI o CLI dispara el DAG usando la fecha deseada:
+1. Coloca el CSV del día en `data/raw/transactions_<ds>.csv`.
+2. Inicia Airflow (`airflow standalone`) y toma las credenciales impresas por consola.
+3. Desde la UI o CLI dispara el DAG para la fecha deseada:
 
 ```bash
 airflow dags trigger medallion_pipeline --run-id manual_$(date +%s)
 ```
 
-El DAG ejecutará:
+### 3.1 Estrategia ante fechas sin archivo
 
-- `bronze_clean`: llama a `clean_daily_transactions` para crear `data/clean/transactions_<ds>_clean.parquet`.
-- `silver_dbt_run`: ejecuta `dbt run` apuntando al proyecto `dbt/` y carga la data en DuckDB.
-- `gold_dbt_tests`: corre `dbt test` y escribe `data/quality/dq_results_<ds>.json` con el status (`passed`/`failed`).
+El DAG incorpora los siguientes mecanismos para cumplir con la política de “no procesar hasta recibir el archivo”:
 
-Si un test falla, el archivo igual se genera y el task termina en error para facilitar el monitoreo.
+- `depends_on_past=True` y `catchup=True`: bloquean cada corrida hasta que la fecha anterior termine en `success`.
+- `bronze_clean` incluye `retries=48` y `retry_delay=timedelta(minutes=30)`: si falta `transactions_<ds>.csv`, la tarea falla y se reintenta automáticamente durante 24 h.
+- Mientras Bronze siga reintentando, Silver/Gold no corren ni avanzan días futuros.
+- Al subir el archivo correcto, Bronze detecta la presencia en el siguiente retry y el pipeline continúa sin intervención manual.
 
-## Ejecutar dbt manualmente
+Resultado: nunca se generan datos ficticios y todos los insumos se procesan en orden cronológico.
+
+---
+
+## 4. Ejecutar dbt manualmente
 
 ```bash
 cd dbt
@@ -95,127 +82,97 @@ dbt run
 DBT_PROFILES_DIR=../profiles dbt test
 ```
 
-Asegúrate de exportar `CLEAN_DIR`, `DS_NODASH` y `DUCKDB_PATH` si necesitas sobreescribir valores por defecto:
+Variables clave si corrés desde fuera del DAG:
 
 ```bash
 export CLEAN_DIR=$(pwd)/../data/clean
-export DS_NODASH=20251205
+export DS_NODASH=20251201
 export DUCKDB_PATH=$(pwd)/../warehouse/medallion.duckdb
 ```
 
-## Observabilidad de Data Quality
+> ℹ️ Recordatorio: dbt debe ejecutarse desde la carpeta `dbt/` (o pasando `--project-dir dbt`).  
+> Si se corre desde la raíz, dbt no encuentra `dbt_project.yml` y cancela la ejecución.
 
-Cada corrida crea `data/quality/dq_results_<ds>.json` similar a:
+---
 
-```json
-{
-  "ds_nodash": "20251205",
-  "status": "passed",
-  "stdout": "...",
-  "stderr": ""
-}
-```
+## 5. Observabilidad y verificación
 
-Ese archivo puede ser ingerido por otras herramientas para auditoría o alertas.
+- Gold persiste `data/quality/dq_results_<ds>.json` con `stdout`/`stderr` de `dbt test`.
+- Validación rápida por capa:
+  - Bronze: `find data/clean/ -name 'transactions_*'` + `duckdb -c "SELECT * FROM read_parquet(...)"`.
+  - Silver: `duckdb warehouse/medallion.duckdb -c ".tables"` y `SELECT * FROM stg_transactions LIMIT 5`.
+  - Gold: `duckdb warehouse/medallion.duckdb -c "SELECT * FROM fct_customer_transactions LIMIT 10"`.
 
+---
 
-## Verificación de resultados por capa
-
-### Bronze
-1. Revisa que exista el parquet más reciente:
-    ```bash
-    $ find data/clean/ | grep transactions_*
-    data/clean/transactions_20251201_clean.parquet
-    ```
-2. Inspecciona las primeras filas para confirmar la limpieza aplicada:
-    ```bash
-    duckdb -c "
-      SELECT *
-      FROM read_parquet('data/clean/transactions_20251201_clean.parquet')
-      LIMIT 5;
-    "
-    ```
-
-### Silver
-1. Abre el warehouse y lista las tablas creadas por dbt:
-    ```bash
-    duckdb warehouse/medallion.duckdb -c ".tables"
-    ```
-2. Ejecuta consultas puntuales para validar cálculos intermedios:
-    ```bash
-    duckdb warehouse/medallion.duckdb -c "
-      SELECT *
-      FROM fct_customer_transactions
-      LIMIT 10;
-    "
-    ```
-
-### Gold
-1. Revisa que exista el parquet más reciente:
-    ```bash
-    $ find data/quality/*.json
-    data/quality/dq_results_20251201.json
-    ```
-
-2. Confirma la generación del archivo de data quality:
-    ```bash
-    cat data/quality/dq_results_20251201.json | jq
-    ```
-
-3. En caso de fallos, inspecciona `stderr` dentro del mismo JSON o revisa los logs del task en la UI/CLI de Airflow para identificar la prueba que reportó error.
-
-
-## Formato y linting
-
-Usa las herramientas incluidas en `requirements.txt` para mantener un estilo consistente y detectar problemas antes de ejecutar el DAG.
-
-### Black (formateo)
-
-Aplica Black sobre los módulos de Python del proyecto. Añade rutas extra si incorporas nuevos paquetes.
-
-```bash
-black dags include
-```
-
-### isort (orden de imports)
-
-Ordena automáticamente los imports para evitar diffs innecesarios y mantener un estilo coherente.
+## 6. Formato y linting
 
 ```bash
 isort dags include
-```
-
-### Pylint (estático)
-
-Ejecuta Pylint sobre las mismas carpetas para detectar errores comunes y mejorar la calidad del código.
-
-```bash
+black dags include
 pylint dags/*.py include/*.py
 ```
 
-Para ejecutar ambos comandos de una vez puedes usar:
+---
+
+## 7. Convenciones en modelos dbt
+
+Se utilizan nombres de CTE descriptivos (`source`, `tx`, `cust`, etc.) para mantener legibilidad.  
+Ejemplos:
+- `stg_transactions`: CTE `source` para el parquet de Bronze.
+- `fct_customer_transactions`: CTE `base`/`aggregated` según la capa.
+
+---
+
+## 8. Trazabilidad de implementación
+
+### 8.1 Modelos dbt
+- **Silver (`stg_transactions`)**: lee el parquet limpio, castea tipos, normaliza `status` y descarta filas inválidas para satisfacer el `schema.yml`.
+- **Gold (`fct_customer_transactions`)**: agrega métricas por `customer_id` (`transaction_count`, `total_amount_completed`, `total_amount_all`) usando `coalesce` para eliminar nulos.
+
+### 8.2 Problemas resueltos
+1. **Parquet no encontrado** → exportar `CLEAN_DIR`, `DS_NODASH`, `DUCKDB_PATH`, `DBT_PROFILES_DIR` coherentes con el archivo generado.
+2. **Entorno Python inconsistente** → ejecutar con el binario correcto del venv (`~/venv/bin/python3.12`).
+3. **Uso de `Path` en `clean_daily_transactions`** → invocar pasando `Path('data/raw')`/`Path('data/clean')`.
+4. **Tests fallando por tipos** → completar el modelo Silver con casteos y normalización.
+
+---
+
+## 9. TODOs y estado
+
+- [x] Implementar tareas de Airflow  
+  - `medallion_medallion_dag.py` crea Bronze/Silver/Gold con reintentos y escritura de resultados.
+- [x] Implementar modelos dbt según schema.yml  
+  - `stg_transactions.sql` y `fct_customer_transactions.sql` reflejan los requisitos de cada `schema.yml`.
+- [x] Implementar pruebas de dbt para la capa Gold  
+  - Tests nativos + genérico `non_negative` en `dbt/tests/generic/non_negative.sql`.
+- [x] Documentar decisiones de diseño y mejoras  
+  - Secciones 3 (estrategia de fechas), 7 (convenciones) y 8 (trazabilidad) cubren la documentación.
+- [x] Manejar el caso en que no haya archivos para el día indicado  
+  - Retries configurados en Bronze y dependencia entre corridas impiden avanzar sin insumo.
+
+---
+
+## 10. Entorno local
+
+Recomendado seguir el setup del laboratorio de la materia:
 
 ```bash
-isort dags include && black dags include && pylint dags/*.py include/*.py
+source ~/venv/bin/activate
 ```
 
-## TODOs
-Necesarios para completar el workflow:
-- [ ] Implementar tareas de Airflow.
-- [ ] Implementar modelos de dbt según cada archivo schema.yml.
-- [ ] Implementar pruebas de dbt para asegurar que las tablas gold estén correctas.
-- [ ] Documentar mejoras posibles para el proceso considerado aspectos de escalabilidad y modelado de datos.
-Nice to hace:
-- [ ] Manejar el caso que no haya archivos para el dia indicado.
+---
 
-## Entorno local (setup)
+## 11. Resultado actual
 
-Para correr este proyecto en local:
+- Bronze genera `transactions_<ds>_clean.parquet`.
+- `dbt run` crea `stg_transactions` + `fct_customer_transactions`.
+- `dbt test` pasa los 16 checks definidos.
+- Los resultados se validaron manualmente usando DuckDB CLI.
 
-1. Activar el entorno virtual utilizado en la materia:
+---
 
-   ```bash
-   source ~/venv/bin/activate
+## 12. Registro de testeos 
 
 ## Convenciones de nombrado en modelos dbt (utilizadas en este proyecto)
 

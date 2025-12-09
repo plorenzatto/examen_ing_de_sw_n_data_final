@@ -308,3 +308,17 @@ Resultado final
 * dbt run crea los modelos sin errores.
 * dbt test pasa 16 tests exitosamente.
 * Los resultados se validaron manualmente en DuckDB.
+
+## Notas operativas recientes (diciembre 2025)
+- Airflow: el task Bronze ahora devuelve la ruta como string (no `Path`) para evitar errores de serialización en XCom.
+- Airflow (macOS): se fuerza `PYTHONFAULTHANDLER=1`, `no_proxy=*` y `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES` en el proceso del DAG para reducir segfaults por fork. dbt se ejecuta con las mismas vars y `--threads 1`, invocado via `python -m dbt.cli.main` (dbt 1.10).
+- CLI dbt: se instaló `dbt-duckdb` en `~/.venv`. Ejemplo manual:
+  ```
+  DBT_PROFILES_DIR=profiles \
+  CLEAN_DIR=data/clean \
+  DUCKDB_PATH=warehouse/medallion.duckdb \
+  DS_NODASH=20251201 \
+  ~/.venv/bin/dbt run --project-dir dbt
+  ```
+- Backfill: se duplicaron CSVs en `data/raw/transactions_2025120{1..7}.csv` para que el DAG encuentre datos en el rango 01–07 de diciembre. Ajustar si se agregan más días.
+- Calidad de montos: el test genérico `non_negative` (dbt/tests/generic/non_negative.sql) se aplica en los schema.yml sobre columnas numéricas; falla si hay valores negativos o nulos. Últimos `dbt test` pasaron OK en 01–08 dic.

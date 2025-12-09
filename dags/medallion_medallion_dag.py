@@ -9,6 +9,10 @@ import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+os.environ.setdefault("PYTHONFAULTHANDLER", "1")
+os.environ.setdefault("no_proxy", "*")
+os.environ.setdefault("OBJC_DISABLE_INITIALIZE_FORK_SAFETY", "YES")
+
 import pendulum
 from airflow import DAG
 from airflow.exceptions import AirflowException
@@ -51,6 +55,10 @@ def _build_env(ds_nodash: str) -> dict[str, str]:
             "CLEAN_DIR": str(CLEAN_DIR),
             "DS_NODASH": ds_nodash,
             "DUCKDB_PATH": str(WAREHOUSE_PATH),
+            # Ayuda a obtener tracebacks completos y evitar problemas de proxy en macOS
+            "PYTHONFAULTHANDLER": "1",
+            "no_proxy": "*",
+            "OBJC_DISABLE_INITIALIZE_FORK_SAFETY": "YES",
         }
     )
     return env
@@ -61,10 +69,14 @@ def _run_dbt_command(command: str, ds_nodash: str) -> subprocess.CompletedProces
     env = _build_env(ds_nodash)
     return subprocess.run(
         [
-            "dbt",
+            sys.executable,
+            "-m",
+            "dbt.cli.main",
             command,
             "--project-dir",
             str(DBT_DIR),
+            "--threads",
+            "1",
         ],
         cwd=DBT_DIR,
         env=env,
@@ -90,7 +102,7 @@ def clean_bronze_layer(execution_date: object) -> Path:
         execution_date=parsed_date,
         raw_dir=RAW_DIR,
         clean_dir=CLEAN_DIR,
-    )
+    ).as_posix()
 
 
 def silver_stage(ds_nodash: str):

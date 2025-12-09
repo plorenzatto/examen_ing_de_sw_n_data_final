@@ -259,6 +259,47 @@ Causas:
 
 Solución: Completar el modelo Silver con casteos y normalización (ver sección Silver).
 
+5. Airflow no podía escribir parquet en Bronze
+
+Causa:
+Faltaba engine parquet en el entorno (pyarrow/fastparquet).
+
+Solución:
+Instalar `pyarrow` en el venv (`pip install pyarrow`).
+
+6. Airflow fallaba al pushear XCom en Bronze
+
+Causa:
+Se retornaba `Path` y XCom no serializa ese tipo.
+
+Solución:
+Bronze retorna la ruta como `str` (`as_posix()`).
+
+7. Segfaults (SIGSEGV) al correr dbt/duckdb en macOS
+
+Causa:
+Fork/Arrow/DuckDB en macOS puede fallar con múltiples threads y sin flags de seguridad.
+
+Solución:
+- Forzar `PYTHONFAULTHANDLER=1`, `no_proxy=*`, `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES`.
+- Correr dbt con `--threads 1` e invocarlo como `python -m dbt.cli.main`.
+
+8. dbt no encontrado desde Airflow
+
+Causa:
+En dbt 1.10 el entrypoint es `dbt.cli.main`, no `dbt.main`.
+
+Solución:
+Invocar con `python -m dbt.cli.main`.
+
+9. Runs falladas por falta de CSV diario
+
+Causa:
+Archivo `data/raw/transactions_YYYYMMDD.csv` inexistente para algunas fechas.
+
+Solución:
+Duplicar un CSV existente con el nombre de la fecha faltante (ej. 20251208) antes de reintentar el run.
+
 Resultado final
 * La capa Bronze genera correctamente transactions_<ds>_clean.parquet.
 * Los modelos dbt Silver y Gold funcionan OK.

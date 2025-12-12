@@ -320,3 +320,20 @@ Resultado final
   ```
 - Backfill: se duplicaron CSVs en `data/raw/transactions_2025120{1..7}.csv` para que el DAG encuentre datos en el rango 01–07 de diciembre. Ajustar si se agregan más días.
 - Calidad de montos: el test genérico `non_negative` (dbt/tests/generic/non_negative.sql) se aplica en los schema.yml sobre columnas numéricas; falla si hay valores negativos o nulos. Últimos `dbt test` pasaron OK en 01–08 dic.
+
+---
+
+## 13. Mejoras propuestas (escalabilidad y modelado de datos)
+
+### Escalabilidad del proceso
+- **Orquestación multi-run**: habilitar particionamiento por `customer_id` o por rango horario para correr múltiples tareas Bronze/Silver en paralelo dentro del DAG. Esto permite absorber mayor volumen de archivos diarios o ventanas intradía sin bloquear al resto de clientes.
+- **Almacenamiento desacoplado**: mover los outputs de Bronze/Silver a un data lake en S3/GCS/Azure Blob utilizando formatos columnar (Parquet/Iceberg). Con esto se habilitan readers concurrentes, versionado y catálogos externos, reduciendo la presión sobre el disco local de DuckDB.
+- **Materializaciones incrementales en dbt**: hoy los modelos son `table` y reescriben todo. Configurar `incremental` + `unique_key=transaction_id` y macros de `is_incremental()` evitaría releer todos los días previos, mejorando tiempos de backfill y costos.
+- **Autoescalado de workers**: si Airflow se despliega en Kubernetes/Celery, se puede escalar el número de workers en función de la cola de tareas y del tamaño estimado de cada archivo, manteniendo SLAs cuando aumente la frecuencia de ingesta.
+
+### Modelado de datos
+- **Dimensiones conformadas**: definir modelos `dim_customer`, `dim_status` o `dim_payment_method` que centralicen atributos estáticos y metadata. Esto simplifica los joins en Gold y habilita métricas coherentes entre futuros data marts.
+- **Capa semántica adicional**: crear marts específicos (por ejemplo, `mrt_revenue_daily`, `mrt_customer_retention`) sobre `fct_customer_transactions` para exponer métricas listas para BI sin recalcular agregaciones.
+- **Historización/SCD**: si los atributos de clientes cambian con el tiempo, incorporar Slowly Changing Dimensions (SCD tipo 2) permite analizar métricas con la versión correcta del cliente.
+- **Data quality avanzado**: extender los tests de dbt con checks de `accepted_values` para `status`, `relationships` entre transacciones y clientes externos, y pruebas de distribución (por ejemplo, detectar outliers en `amount`). Complementar con alertas automáticas en `data/quality`.
+- **Catálogo y linaje**: integrar herramientas como dbt docs + OpenMetadata para documentar columnas, owners y dependencias. Esto hace que las mejoras de modelado sean rastreables y auditables.

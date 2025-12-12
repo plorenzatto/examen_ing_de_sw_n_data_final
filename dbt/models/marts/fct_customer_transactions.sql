@@ -1,6 +1,27 @@
+with tx as (
 
-with base as (
-    select * from {{ ref('stg_transactions') }}
+    select *
+    from {{ ref('stg_transactions') }}
+
 )
 
--- TODO: Completar el modelo para que cree la tabla fct_customer_transactions con las metricas en schema.yml.
+select
+    customer_id,
+
+    -- cantidad de transacciones por cliente
+    count(*) as transaction_count,
+
+    -- suma de montos SOLO de status 'completed'
+    sum(
+        case 
+            when status = 'completed' then amount 
+            else 0 
+        end
+    ) as total_amount_completed,
+
+    -- suma de montos de TODAS las transacciones
+    sum(amount) as total_amount_all
+
+from tx
+group by customer_id
+

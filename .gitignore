@@ -1,0 +1,13 @@
+# Ignorar logs generados por dbt
+dbt/logs/
+
+# Ignorar archivos locales generados por dbt-profiles
+profiles/user.yml
+
+# Ignorar la base local de DuckDB (warehouse)
+warehouse/*.duckdb
+
+# Ignorar dags compilados o artefactos de airflow
+airflow_home/
+airflow/
+airflow.db
